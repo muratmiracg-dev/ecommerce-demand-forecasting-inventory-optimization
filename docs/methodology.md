@@ -46,7 +46,11 @@ promotion, lag, rolling, trend, and product features.
 ## 4. Backtesting and Champion Selection
 
 The latest 13 historical weeks are excluded from training and used as the
-holdout set. Every candidate is evaluated per SKU with:
+holdout set. The holdout is forecast recursively, exactly as the 52-week production
+forecast runs: lag and rolling features come from each model's own earlier predictions,
+never from holdout actuals (calendar and promotion features use their known values). A
+one-step test that fed actual lags would understate the error that sizes the safety stock
+and the 80% band. Every candidate is evaluated per SKU with:
 
 - **MAE:** average absolute unit error
 - **RMSE:** error measure that penalizes larger misses
@@ -109,7 +113,7 @@ above its reorder point (`MONITOR` or `HEALTHY`) can still carry an order. Only
 `ORDER NOW` SKUs are at or below the reorder point. `scenario_summary.csv` therefore
 splits the investment into `ImmediateOrderInvestmentTRY` (`ORDER NOW` SKUs) and
 `TopUpInvestmentTRY` (everything else), and reports `SKUsWithOrder` next to
-`SKUsToOrder`. In the base scenario, TRY 2.9M of the TRY 5.6M is for the 12
+`SKUsToOrder`. In the base scenario, TRY 3.7M of the TRY 6.2M is for the 13
 immediate-order SKUs and the rest tops up 29 further SKUs.
 
 Before these calculations, the engine rejects duplicate master-data keys, non-finite or

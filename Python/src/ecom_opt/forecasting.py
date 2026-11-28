@@ -121,9 +121,11 @@ def _train_ml(history: pd.DataFrame, test_weeks: int = 13):
         raise TypeError("test_weeks must be an integer")
     if test_weeks < 1 or not np.isfinite(max_week) or test_weeks >= max_week:
         raise ValueError("test_weeks must leave at least one training week")
-    train = history[(history["WeekIndex"] <= max_week - test_weeks)].dropna(
-        subset=FEATURE_COLUMNS
-    )
+    return _fit_ml(history[(history["WeekIndex"] <= max_week - test_weeks)])
+
+
+def _fit_ml(history: pd.DataFrame):
+    train = history.dropna(subset=FEATURE_COLUMNS)
     if train.empty:
         raise ValueError("forecast training data is empty after feature preparation")
     model = HistGradientBoostingRegressor(
@@ -155,6 +157,71 @@ def forecast_error_scale(actual: np.ndarray, predicted: np.ndarray) -> float:
     return float(np.sqrt(np.mean((actual - predicted) ** 2)))
 
 
+BACKTEST_MODELS = ("Seasonal Naive", "8-Week Moving Average", "Gradient Boosting")
+
+
+def _lag_features(values: deque) -> dict[str, float]:
+    recent = list(values)
+    return {
+        "Lag1": recent[-1],
+        "Lag4": recent[-4],
+        "Lag13": recent[-13],
+        "Lag52": recent[-52],
+        "Roll4": float(np.mean(recent[-4:])),
+        "Roll13": float(np.mean(recent[-13:])),
+    }
+
+
+def recursive_backtest_predictions(
+    history: pd.DataFrame, ml_model, test_start: int
+) -> pd.DataFrame:
+    """Predict the test weeks the way the production forecast runs: recursively.
+
+    The 52-week forecast feeds each model its own earlier predictions as lags. The back
+    test used the actual demand of the previous weeks instead, which is a one-step-ahead
+    test. It understated the error that the safety stock and the 80% band are sized from,
+    and it ranked models on a task they never perform in production. Here every model
+    starts from the history before ``test_start`` and appends its own predictions; the
+    calendar and promotion features are the known actual values.
+    """
+
+    test = history[history["WeekIndex"] >= test_start].copy()
+    past = history[history["WeekIndex"] < test_start].sort_values(["SKU", "WeekIndex"])
+    paths = {
+        model: {
+            sku: deque(group["Demand"].tolist(), maxlen=260)
+            for sku, group in past.groupby("SKU")
+        }
+        for model in BACKTEST_MODELS
+    }
+    short = sorted(sku for sku, values in paths[BACKTEST_MODELS[0]].items() if len(values) < 52)
+    if short:
+        raise ValueError(f"recursive back test needs 52 weeks of history: {short[:5]}")
+    predictions = pd.DataFrame(index=test.index, columns=list(BACKTEST_MODELS), dtype=float)
+    for _, week_rows in test.groupby("WeekIndex", sort=True):
+        for model in BACKTEST_MODELS:
+            features = week_rows.copy()
+            lags = pd.DataFrame(
+                [_lag_features(paths[model][sku]) for sku in week_rows["SKU"]],
+                index=week_rows.index,
+            )
+            features[lags.columns] = lags
+            if model == "Seasonal Naive":
+                predicted = features["Lag52"].to_numpy(dtype=float)
+            elif model == "8-Week Moving Average":
+                predicted = (
+                    features["Roll4"].to_numpy(dtype=float) * 0.35
+                    + features["Roll13"].to_numpy(dtype=float) * 0.65
+                )
+            else:
+                predicted = ml_model.predict(features[FEATURE_COLUMNS])
+            predicted = np.maximum(0.0, np.asarray(predicted, dtype=float))
+            predictions.loc[week_rows.index, model] = predicted
+            for sku, value in zip(week_rows["SKU"], predicted, strict=True):
+                paths[model][sku].append(float(value))
+    return predictions
+
+
 def run_forecasting() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     sales = pd.read_csv(DATA_DIR / "fact_weekly_sales.csv", parse_dates=["WeekStart"])
     products = pd.read_csv(DATA_DIR / "dim_product.csv", parse_dates=["LaunchDate"])
@@ -162,12 +229,8 @@ def run_forecasting() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     ml_model = _train_ml(history)
     max_week = int(history["WeekIndex"].max())
     test_start = max_week - 12
-    test = (
-        history[history["WeekIndex"] >= test_start]
-        .dropna(subset=FEATURE_COLUMNS)
-        .copy()
-    )
-    test["MLPrediction"] = np.maximum(0, ml_model.predict(test[FEATURE_COLUMNS]))
+    test = history[history["WeekIndex"] >= test_start].copy()
+    test[list(BACKTEST_MODELS)] = recursive_backtest_predictions(history, ml_model, test_start)
 
     metrics = []
     backtest_rows = []
@@ -175,10 +238,7 @@ def run_forecasting() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         sku_test = sku_test.sort_values("WeekStart")
         actual = sku_test["Demand"].to_numpy(dtype=float)
         predictions = {
-            "Seasonal Naive": sku_test["Lag52"].to_numpy(dtype=float),
-            "8-Week Moving Average": sku_test["Roll4"].to_numpy(dtype=float) * 0.35
-            + sku_test["Roll13"].to_numpy(dtype=float) * 0.65,
-            "Gradient Boosting": sku_test["MLPrediction"].to_numpy(dtype=float),
+            model: sku_test[model].to_numpy(dtype=float) for model in BACKTEST_MODELS
         }
         for model_name, predicted in predictions.items():
             metrics.append(_metric_row(sku, model_name, actual, predicted))
@@ -224,6 +284,10 @@ def run_forecasting() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         .to_dict()
     )
 
+    # The back-test model never saw the holdout weeks. For the production forecast, refit
+    # on every historical week so the latest 13 weeks of demand inform the model, as the
+    # methodology states.
+    production_model = _fit_ml(history)
     future_weeks = pd.date_range(FORECAST_START, periods=FORECAST_WEEKS, freq="W-MON")
     product_lookup = products.set_index("SKU").to_dict("index")
     sku_codes = history.groupby("SKU")["SKUCode"].first().to_dict()
@@ -268,7 +332,7 @@ def run_forecasting() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
                 prediction = features["Roll4"] * 0.35 + features["Roll13"] * 0.65
             else:
                 prediction = float(
-                    ml_model.predict(pd.DataFrame([features])[FEATURE_COLUMNS])[0]
+                    production_model.predict(pd.DataFrame([features])[FEATURE_COLUMNS])[0]
                 )
             prediction = max(0.0, prediction)
             histories[sku].append(prediction)
