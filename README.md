@@ -23,15 +23,17 @@ commercially sensitive data.
 | Historical revenue | TRY 891.7M |
 | Product portfolio | 60 SKUs across 6 categories |
 | Forecast horizon | 52 weeks for 2026 |
-| Base forecast | 242,443 units / TRY 397.8M revenue |
-| Average champion WAPE | 15.7% |
-| Base recommended investment | TRY 5.6M across 41 SKUs |
-| Base immediate-order SKUs | 12 (TRY 2.9M of the investment) |
+| Base forecast | 255,200 units / TRY 422.5M revenue |
+| Average champion WAPE | 16.1% (recursive 13-week back test) |
+| Base recommended investment | TRY 6.2M across 42 SKUs |
+| Base immediate-order SKUs | 13 (TRY 3.7M of the investment) |
 | Planning scenarios | Lean, Base, Growth, Resilience |
 
-Gradient Boosting was selected for 55 SKUs and Seasonal Naive for 5 SKUs
-through a SKU-level champion selection process. Model governance uses a
-13-week holdout and compares WAPE, MAE, RMSE, and bias.
+Gradient Boosting was selected for 51 SKUs, Seasonal Naive for 8 and the moving average
+for 1 through a SKU-level champion selection process. Model governance uses a
+13-week holdout and compares WAPE, MAE, RMSE, and bias. The holdout is forecast
+recursively, as in production (each model feeds on its own earlier predictions, never on
+holdout actuals), and Gradient Boosting is refitted on all history for the 2026 forecast.
 
 ## Business Problem
 
@@ -91,9 +93,11 @@ be regenerated consistently.
 The Excel workbook and the two decks are built with a tool outside this repository
 and are a snapshot of an earlier policy: they show a TRY 5.3M base investment
 labelled as "10 SKUs to order", computed with annual-average lead-time demand.
-The PDF report, Power BI model, SQLite database and `Data/` files reflect the
-current engine: TRY 5.6M across 41 SKUs, of which TRY 2.9M is for the 12
-immediate-order SKUs and TRY 2.7M tops up 29 further SKUs.
+The PDF report, SQLite database and `Data/` files reflect the current engine:
+TRY 6.2M across 42 SKUs, of which TRY 3.7M is for the 13 immediate-order SKUs and
+TRY 2.5M tops up 29 further SKUs. The Power BI model still embeds the data from
+before the recursive back test (#21); `Tools/build_pbip.py` needs the external report
+template to rebuild it.
 
 ## Dashboard Preview
 
@@ -161,10 +165,10 @@ constraints. Four scenarios stress demand, service level, and lead time.
 
 | Scenario | Forecast revenue | Inventory investment | SKUs to order | Decision use |
 |---|---:|---:|---:|---|
-| Lean | TRY 358.0M | TRY 4.1M | 8 | Capital preservation |
-| Base | TRY 397.8M | TRY 5.6M | 12 | Expected operating plan |
-| Growth | TRY 457.5M | TRY 8.3M | 17 | Demand upside |
-| Resilience | TRY 417.7M | TRY 12.8M | 28 | 14-day lead-time shock |
+| Lean | TRY 380.2M | TRY 4.5M | 8 | Capital preservation |
+| Base | TRY 422.5M | TRY 6.2M | 13 | Expected operating plan |
+| Growth | TRY 485.8M | TRY 9.1M | 17 | Demand upside |
+| Resilience | TRY 443.6M | TRY 13.9M | 29 | 14-day lead-time shock |
 
 ## Power BI Report Pages
 
