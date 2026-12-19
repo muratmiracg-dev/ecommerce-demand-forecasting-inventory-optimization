@@ -90,12 +90,12 @@ be regenerated consistently.
 | SQL database | Portable SQLite database | [SQLite database](SQL/ecommerce_demand_inventory.db) |
 | Source data | Dimensions, facts, forecasts, and recommendations | [Data folder](Data/) |
 
-The Excel workbook and the two decks are built with a tool outside this repository
-and are a snapshot of an earlier policy: they show a TRY 5.3M base investment
-labelled as "10 SKUs to order", computed with annual-average lead-time demand.
-The PDF report, SQLite database and `Data/` files reflect the current engine:
-TRY 6.2M across 42 SKUs, of which TRY 3.7M is for the 13 immediate-order SKUs and
-TRY 2.5M tops up 29 further SKUs. The Power BI model embeds its tables; they are
+The PDF report, SQLite database, Excel workbook, both decks and `Data/` files reflect the
+current engine: TRY 6.2M across 42 SKUs, of which TRY 3.7M is for the 13 immediate-order
+SKUs and TRY 2.5M tops up 29 further SKUs. The workbook and decks are built with a tool
+outside this repository; their data tables, charts and headline figures were refreshed from
+`Data/`, and `Python/tests/test_deliverable_consistency.py` fails if they drift again. The
+Power BI model embeds its tables; they are
 regenerated from `Data/` with `Tools/build_pbip.py`'s own functions (a full rebuild needs the
 external report template), and `Python/tests/test_pbip_freshness.py` fails if they drift.
 
