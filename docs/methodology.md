@@ -72,9 +72,10 @@ as a black box.
 
 ## 5. Forecast Uncertainty
 
-The project estimates residual standard deviation from backtest errors. Lower and
-upper 80% bounds are generated around the point forecast. This uncertainty is
-then reused by the inventory engine when calculating safety stock.
+The project measures each champion's root-mean-square error over the recursive
+13-week back test (it includes bias: RMSE² = bias² + error variance). Lower and
+upper 80% bounds are generated around the point forecast with that scale, and the
+inventory engine reuses it when calculating safety stock.
 
 ## 6. Inventory Mathematics
 
@@ -82,7 +83,7 @@ For each SKU and scenario:
 
 ```text
 Lead-time weeks = lead-time days / 7
-Safety stock = z(service level) × residual std × √(lead-time weeks)
+Safety stock = z(service level) × back-test RMSE × √(lead-time weeks)
 Lead-time demand = Σ weekly forecast over the next lead-time weeks
                    (fractional last week pro-rated)
 Reorder point = lead-time demand + safety stock
